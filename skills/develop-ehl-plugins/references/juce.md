@@ -54,7 +54,7 @@ Builds are local and self-contained by default: each build dir clones its pinned
 - Before reporting any build, test, or verification result, run `ehl_juce_build_env.py check --repo <build dir>` and cite its JUCE version line. Exit 1 means the result was built against the wrong or a missing JUCE and is not evidence.
 - When `GIT_TAG` changes, a cached `FETCHCONTENT_SOURCE_DIR_JUCE` keeps the old JUCE: delete the dir or configure with `-U FETCHCONTENT_SOURCE_DIR_JUCE`.
 - Slots are pristine: never edit, patch, or build inside them. `check` fails on modified slots.
-- `prune` is a dry run by default (`sanitizer logs broken`; add `adhoc` for non-preset dirs, `stale --older-than N` for clean repos). It never deletes a dir whose `_deps/juce-src` another surviving build compiles against. `--apply` deletes.
+- `prune` is a dry run by default (`sanitizer logs broken mismatch`; add `fragile` for dirs that borrow another build dir's JUCE, `adhoc` for non-preset dirs, `stale --older-than N` for clean repos). It never deletes a dir whose `_deps/juce-src` another surviving build compiles against. `--apply` deletes.
 - Agent and IDE shells often have no locale; export `LC_ALL=en_US.UTF-8` before configuring (the `configure` subcommand does this).
 - Keep one-off builds (reviews, verification, benchmarks, sanitizers) in a scratch directory outside the repo and delete them after reporting; do not create `build/<task-name>` or `build-*` dirs in the repo.
 

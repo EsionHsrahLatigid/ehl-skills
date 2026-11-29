@@ -523,10 +523,14 @@ def collect(root: Path, args: argparse.Namespace) -> tuple[list[Candidate], list
                 found.append(Candidate(entry, "not a configure preset dir"))
         if "adhoc" in kinds and flat:
             found.append(Candidate(build, "build/ is itself a build dir (no presets layout)"))
-    if "broken" in kinds:
-        for entry in dirs:
-            if any(p.startswith("BROKEN") for p in entry.problems):
-                found.append(Candidate(entry.path, "JUCE source gone; cannot reconfigure"))
+    reasons = {"broken": ("BROKEN", "JUCE source gone; cannot reconfigure"),
+               "mismatch": ("MISMATCH", "built against a JUCE other than the pin"),
+               "fragile": ("FRAGILE", "borrows another build dir's JUCE")}
+    for kind, (tag, reason) in reasons.items():
+        if kind in kinds:
+            for entry in dirs:
+                if any(p.startswith(tag) for p in entry.problems):
+                    found.append(Candidate(entry.path, reason))
 
     # Collapse nested/duplicate paths.
     found.sort(key=lambda c: len(c.path.parts))
@@ -642,9 +646,9 @@ def main() -> int:
     unshare.set_defaults(func=cmd_unshare)
 
     prune = sub.add_parser("prune", help="delete regenerable build output (dry run by default)")
-    prune.add_argument("--kind", nargs="+", default=["sanitizer", "logs", "broken"],
-                       choices=["sanitizer", "logs", "broken", "adhoc", "stale"],
-                       help="default: sanitizer logs broken")
+    prune.add_argument("--kind", nargs="+", default=["sanitizer", "logs", "broken", "mismatch"],
+                       choices=["sanitizer", "logs", "broken", "mismatch", "fragile", "adhoc", "stale"],
+                       help="default: sanitizer logs broken mismatch")
     prune.add_argument("--older-than", type=float, default=30,
                        help="days since last commit for --kind stale (clean trees only)")
     prune.add_argument("--apply", action="store_true")

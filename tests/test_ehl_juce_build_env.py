@@ -105,6 +105,20 @@ class JuceBuildEnvTests(unittest.TestCase):
         self.assertEqual({c.path.name for c in found}, {"release", "asan"})
         self.assertEqual(kept, [])
 
+    def test_prune_mismatch_and_fragile_kinds(self) -> None:
+        a = make_repo(self.root, "A")
+        b = make_repo(self.root, "B")
+        own = make_juce(a / "build" / "plugin-release" / "_deps" / "juce-src", "8.0.15")
+        make_build(a / "build" / "plugin-release", own)
+        make_build(b / "build" / "plugin-release", own)
+        old = make_juce(self.root / "Other" / "external" / "JUCE", "8.0.13")
+        make_build(b / "build" / "engine-debug", old)
+
+        found, _ = env.collect(self.root, prune_args("mismatch"))
+        self.assertEqual({str(c.path.relative_to(self.root)) for c in found}, {"B/build/engine-debug"})
+        found, _ = env.collect(self.root, prune_args("fragile"))
+        self.assertEqual({str(c.path.relative_to(self.root)) for c in found}, {"B/build/plugin-release"})
+
     def test_guard_problems_report_missing_and_drift(self) -> None:
         make_repo(self.root, "Unguarded")
         drift = make_repo(self.root, "Drift", "8.0.16")
