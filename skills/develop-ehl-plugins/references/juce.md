@@ -40,7 +40,23 @@ cmake --build build/plugin --parallel 2
 ctest --test-dir build/plugin --output-on-failure
 ```
 
-Use a fresh build directory when changing generator, compiler, architecture, JUCE revision, SDK, CMake cache shape, or plugin formats.
+Use a fresh build directory when changing generator, compiler, architecture, JUCE revision, SDK, CMake cache shape, or plugin formats. Otherwise re-run `cmake --build --preset <name>`; it reconfigures when needed, and a fresh dir repeats the JUCE clone (~190 MB) and the full compile.
+
+## Build Environment
+
+Builds are local and self-contained by default: each build dir clones its pinned JUCE into `_deps/juce-src`. Nothing below may become a requirement; CI and fresh clones must keep working without it.
+
+`scripts/ehl_juce_build_env.py` (resolve it relative to this skill) manages an opt-in, untracked workspace layer:
+
+- `share` checks every pinned `FetchContent_Declare(JUCE GIT_TAG ...)` ref out under `<workspace>/build/externals/JUCE/<ref>` (worktrees of one bare store) and writes `<workspace>/build/ehl-juce-provider.cmake`, a CMake dependency provider.
+- A configure opts in with `-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=<workspace>/build/ehl-juce-provider.cmake`, or `ehl_juce_build_env.py configure <preset> [--ccache]`. The provider serves only the slot whose name equals the repo's own `GIT_TAG`; any other ref falls through to the normal fetch. The setting is sticky in that build dir's cache.
+- Never point `FETCHCONTENT_SOURCE_DIR_JUCE`, `EHL_JUCE_SOURCE_DIR`, or similar at another repository's checkout or another build dir's `_deps/juce-src`. That silently builds against an unpinned JUCE and breaks when the donor dir is deleted. `check` reports these as `MISMATCH`, `FRAGILE`, and `BROKEN`.
+- Before reporting any build, test, or verification result, run `ehl_juce_build_env.py check --repo <build dir>` and cite its JUCE version line. Exit 1 means the result was built against the wrong or a missing JUCE and is not evidence.
+- When `GIT_TAG` changes, a cached `FETCHCONTENT_SOURCE_DIR_JUCE` keeps the old JUCE: delete the dir or configure with `-U FETCHCONTENT_SOURCE_DIR_JUCE`.
+- Slots are pristine: never edit, patch, or build inside them. `check` fails on modified slots.
+- `prune` is a dry run by default (`sanitizer logs broken`; add `adhoc` for non-preset dirs, `stale --older-than N` for clean repos). It never deletes a dir whose `_deps/juce-src` another surviving build compiles against. `--apply` deletes.
+- Agent and IDE shells often have no locale; export `LC_ALL=en_US.UTF-8` before configuring (the `configure` subcommand does this).
+- Keep one-off builds (reviews, verification, benchmarks, sanitizers) in a scratch directory outside the repo and delete them after reporting; do not create `build/<task-name>` or `build-*` dirs in the repo.
 
 ## Local Install
 
