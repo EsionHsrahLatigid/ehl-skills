@@ -81,6 +81,34 @@ class JuceBuildEnvTests(unittest.TestCase):
         self.assertTrue(dirs["B/review"].problems[0].startswith("MISMATCH"))
         self.assertTrue(dirs["B/gone"].problems[0].startswith("BROKEN"))
 
+    def test_check_rejects_unconfigured_build_path(self) -> None:
+        repo = make_repo(self.root, "Demo")
+        args = argparse.Namespace(root=str(self.root), repo=repo / "build" / "missing", verbose=False)
+        self.assertEqual(env.cmd_check(args), 1)
+
+    def test_check_finds_nested_plugin_and_rejects_borrowing_its_juce(self) -> None:
+        hyper = self.root / "HyperField4D"
+        hyper.mkdir()
+        (hyper / "CMakeLists.txt").write_text("add_subdirectory(Source/JUCEPlugins)\n")
+        juce = make_juce(hyper / "external" / "JUCE", "8.0.15")
+        own = make_build(hyper / "build" / "plugin-release", juce)
+        consumer = make_repo(self.root, "Consumer")
+        borrowed = make_build(consumer / "build" / "plugin-release", juce)
+        for path, expected in ((own, 0), (borrowed, 1)):
+            args = argparse.Namespace(root=str(self.root), repo=path, verbose=False)
+            self.assertEqual(env.cmd_check(args), expected)
+
+    def test_check_rejects_unreadable_build_version_or_sha(self) -> None:
+        tag = make_repo(self.root, "Tag")
+        missing_version = make_juce(tag / "JUCE", "8.0.15")
+        (missing_version / "CMakeLists.txt").write_text("project(NotJUCE)\n")
+        sha = make_repo(self.root, "SHA", "91ad83ae34a81e0833b1a2b0866f54846370ae53")
+        missing_head = make_juce(sha / "JUCE", "8.0.15")
+        for repo, juce in ((tag, missing_version), (sha, missing_head)):
+            build = make_build(repo / "build" / "plugin-release", juce)
+            args = argparse.Namespace(root=str(self.root), repo=build, verbose=False)
+            self.assertEqual(env.cmd_check(args), 1)
+
     def test_prune_keeps_juce_donor_of_surviving_build(self) -> None:
         a = make_repo(self.root, "A")
         b = make_repo(self.root, "B")

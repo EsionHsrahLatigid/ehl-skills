@@ -13,9 +13,8 @@ resolves `FetchContent_MakeAvailable(JUCE)` to the slot whose name equals the re
 own GIT_TAG; any other ref, or a missing slot, falls through to the normal local
 fetch. Without the provider (CI, a lone clone) nothing changes.
 
-`check` also reports existing build dirs that compile against a JUCE they do not pin,
-against another build dir's `_deps/juce-src` (deleting that dir breaks them), or
-against a path that no longer exists.
+`check` also reports existing build dirs that compile against the wrong JUCE pin,
+borrow a checkout from outside their build or repository, or use a missing path.
 
 Every deleting command is a dry run unless `--apply` is given.
 """
@@ -99,7 +98,10 @@ def is_juce_repo(path: Path) -> bool:
         text = (path / "CMakeLists.txt").read_text(errors="replace")
     except OSError:
         return False
-    return "juce_add_plugin" in text or "juce-framework/JUCE" in text or "add_subdirectory(JUCE" in text
+    return any(marker in text for marker in (
+        "juce_add_plugin", "juce-framework/JUCE", "add_subdirectory(JUCE",
+        "add_subdirectory(Source/JUCEPlugins)",
+    ))
 
 
 def find_root(explicit: str | None) -> Path:
@@ -206,7 +208,7 @@ def build_dirs(root: Path) -> list[BuildDir]:
                 continue
             entry = BuildDir(repo, path)
             source = cache_value(cache, "JUCE_SOURCE_DIR")
-            entry.juce_source = Path(source) if source else None
+            entry.juce_source = Path(source).resolve() if source else None
             found.append(entry)
     return found
 
@@ -220,22 +222,27 @@ def analyse(root: Path, dirs: list[BuildDir]) -> None:
         if not (source / "CMakeLists.txt").is_file():
             entry.problems.append(f"BROKEN: JUCE source missing ({source})")
             continue
-        own = entry.path / "_deps" / "juce-src"
-        if source != own and "_deps" in source.parts:
-            entry.problems.append(f"FRAGILE: JUCE comes from another build dir ({rel(root, source)})")
         ref = declared_ref(entry.repo)
-        if not ref:
-            continue
-        key = (source, ref)
-        if key not in resolved:
-            if SHA_RE.match(ref):
-                resolved[key] = None if git(source, "rev-parse", "HEAD") == ref else git(source, "rev-parse", "HEAD")[:12]
-            else:
-                version = juce_version(source)
-                resolved[key] = None if version == ref.lstrip("v") else version
-        actual = resolved[key]
-        if actual:
-            entry.problems.append(f"MISMATCH: repo pins JUCE {ref[:12]}, build uses {actual}")
+        if ref:
+            key = (source, ref)
+            if key not in resolved:
+                if SHA_RE.match(ref):
+                    head = git(source, "rev-parse", "HEAD")
+                    resolved[key] = None if head == ref else head[:12] or "an unverified commit"
+                else:
+                    version = juce_version(source)
+                    resolved[key] = None if version == ref.lstrip("v") else version or "an unverified version"
+            if actual := resolved[key]:
+                entry.problems.append(f"MISMATCH: repo pins JUCE {ref[:12]}, build uses {actual}")
+                continue
+
+        allowed = {entry.path / "_deps" / "juce-src", entry.repo / "JUCE"}
+        if entry.repo.name == "HyperField4D":
+            allowed.add(entry.repo / "external" / "JUCE")
+        if ref:
+            allowed.add(slot_path(root, ref))
+        if source not in allowed:
+            entry.problems.append(f"FRAGILE: JUCE comes from outside the build, repository, or exact shared slot ({rel(root, source)})")
 
 
 def rel(root: Path, path: Path) -> str:
@@ -439,6 +446,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         dirs = [d for d in dirs if d.path == target or d.path.is_relative_to(target)]
         if not dirs:
             print(f"no configured build dir under {target}")
+            return 1
     analyse(root, dirs)
     for entry in dirs if args.repo else []:
         if not entry.problems and entry.juce_source:
@@ -455,6 +463,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         if counts.get("FRAGILE") and not (args.verbose or args.repo):
             print("(FRAGILE dirs listed with --verbose; prune keeps their JUCE donors automatically)")
     failures += counts.get("BROKEN", 0) + counts.get("MISMATCH", 0)
+    if args.repo:
+        failures += counts.get("FRAGILE", 0)
     return 1 if failures else 0
 
 
@@ -525,7 +535,7 @@ def collect(root: Path, args: argparse.Namespace) -> tuple[list[Candidate], list
             found.append(Candidate(build, "build/ is itself a build dir (no presets layout)"))
     reasons = {"broken": ("BROKEN", "JUCE source gone; cannot reconfigure"),
                "mismatch": ("MISMATCH", "built against a JUCE other than the pin"),
-               "fragile": ("FRAGILE", "borrows another build dir's JUCE")}
+               "fragile": ("FRAGILE", "uses a JUCE checkout outside its allowed sources")}
     for kind, (tag, reason) in reasons.items():
         if kind in kinds:
             for entry in dirs:
